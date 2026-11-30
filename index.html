@@ -849,25 +849,27 @@ window.addEventListener('popstate', ()=>{ if(popIgnorar){ popIgnorar--; return; 
 const celular = () => window.matchMedia('(max-width:760px)').matches;
 
 /* ---------- Navegação ---------- */
-let vistaAtual=null, rolagemInicio=0;
+let vistaAtual=null, origemMusica='inicio'; const rolagem={};   // de onde a música foi aberta, para o Voltar levar de volta (Músicas ou Repertório)
 function rota(){
   const h = (location.hash||'#repertorio').slice(1);   // sem endereço: abre no Repertório, que é o que a maioria quer na hora de tocar
   let v = h, id=null;
   if(h.startsWith('m-')){ v='musica'; id=h.slice(2); }
   if(!document.getElementById('v-'+v)) v='inicio';
-  if(vistaAtual==='inicio' && v!=='inicio') rolagemInicio=window.scrollY;
-  const voltandoDaMusica = vistaAtual==='musica' && v==='inicio';
+  if(vistaAtual && vistaAtual!=='musica' && v!==vistaAtual) rolagem[vistaAtual]=window.scrollY;
+  if(v==='musica' && vistaAtual!=='musica') origemMusica = vistaAtual==='repertorio' ? 'repertorio' : 'inicio';
+  const voltandoDaMusica = vistaAtual==='musica' && v===origemMusica;
+  $('#voltar').setAttribute('href', '#'+origemMusica);
   vistaAtual=v; fecharPastas(true);
   if(v!=='nova' && NUVEM.igualarDepois) setTimeout(()=>igualarAoOficial(true),0);
   document.querySelectorAll('[data-view]').forEach(s=>s.hidden = s.id!=='v-'+v);
-  document.querySelectorAll('nav.tabs a').forEach(a=>a.classList.toggle('on', a.dataset.tab===(v==='musica'?'inicio':v)));
+  document.querySelectorAll('nav.tabs a').forEach(a=>a.classList.toggle('on', a.dataset.tab===(v==='musica'?origemMusica:v)));
   if(v==='inicio') renderBiblioteca();
   if(v==='musica') abrirMusica(id);
   if(v==='repertorio') renderRep();
   if(v==='nova'){ if(!editando) prepararForm(null); }
   if(v==='dados') renderDados();
   if(v!=='nova') editando=null;
-  window.scrollTo(0, voltandoDaMusica ? rolagemInicio : 0);
+  window.scrollTo(0, voltandoDaMusica ? (rolagem[v]||0) : 0);
 }
 window.addEventListener('hashchange', rota);
 
@@ -2023,7 +2025,7 @@ function renderDados(){
 $('#iGrupo').addEventListener('change', renderDados);
 
 /* ---------- Aprovação pelo site (Firebase) ---------- */
-const VERSAO_APP = 18;
+const VERSAO_APP = 19;
 const NUVEM = {ok:false, db:null, auth:null, user:null, admin:false, semAdmin:false, fila:[]};
 function assinaturaM(m){ const c=JSON.stringify([m.titulo,m.artista,m.tom,m.cifra,m.obs,locs(m)]); let h=0; for(let i=0;i<c.length;i++) h=(Math.imul(h,31)+c.charCodeAt(i))|0; return h; }
 function paraNuvem(m){ const c=JSON.parse(JSON.stringify(limpa(m))); delete c._excluida; delete c.atualizado; delete c.oficializadoEm; return c; }
