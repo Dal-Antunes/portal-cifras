@@ -110,7 +110,7 @@ h3{font-size:1.3rem;font-weight:700}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .field label{font-size:.8rem;font-weight:600;color:var(--muted)}
-input[type=text],input[type=search],input[type=date],select,textarea{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+input[type=text],input[type=search],input[type=email],input[type=date],select,textarea{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
 textarea{font-family:var(--f-mono);font-size:.88rem;line-height:1.45;resize:vertical}
 
 /* Biblioteca */
@@ -599,6 +599,7 @@ textarea{font-family:var(--f-mono);font-size:.88rem;line-height:1.45;resize:vert
         <p class="hint" id="admTexto"></p>
         <div class="row" id="admForm"><input type="password" id="admPin" inputmode="numeric" autocomplete="off" placeholder="PIN" style="max-width:160px"><input type="password" id="admPin2" inputmode="numeric" autocomplete="off" placeholder="Repita o PIN" style="max-width:160px" hidden><button class="btn pri" id="admEntrar">Entrar</button></div>
         <div class="row" id="admLogado" hidden><button class="btn" id="admSair">Sair do modo coordenador</button><button class="btn" id="admTrocar">Trocar PIN</button></div>
+        <div id="admCoords" hidden></div>
         <div class="row" id="admGoogle" hidden><button class="btn pri" id="gEntrar">Entrar com Google</button><button class="btn pri" id="gTornar" hidden>Tornar-me coordenador</button><button class="btn" id="gSair" hidden>Sair</button></div>
       </div>
       <div class="card" id="cGerar" hidden>
@@ -2025,7 +2026,7 @@ function renderDados(){
 $('#iGrupo').addEventListener('change', renderDados);
 
 /* ---------- Aprovação pelo site (Firebase) ---------- */
-const VERSAO_APP = 19;
+const VERSAO_APP = 20;
 const NUVEM = {ok:false, db:null, auth:null, user:null, admin:false, semAdmin:false, fila:[]};
 function assinaturaM(m){ const c=JSON.stringify([m.titulo,m.artista,m.tom,m.cifra,m.obs,locs(m)]); let h=0; for(let i=0;i<c.length;i++) h=(Math.imul(h,31)+c.charCodeAt(i))|0; return h; }
 function paraNuvem(m){ const c=JSON.parse(JSON.stringify(limpa(m))); delete c._excluida; delete c.atualizado; delete c.oficializadoEm; return c; }
@@ -2130,22 +2131,66 @@ async function checarAdmin(){
   const eraAdmin=NUVEM.admin;
   NUVEM.admin=false; NUVEM.semAdmin=false; NUVEM.adminConhecido=false;
   if(!NUVEM.user) return;
-  try{ const d=await NUVEM.db.doc('config/admin').get(); if(!d.exists) NUVEM.semAdmin=true; else NUVEM.admin = d.data().uid===NUVEM.user.uid; NUVEM.adminConhecido=true; ls.set('coordUid', NUVEM.admin?NUVEM.user.uid:''); if(NUVEM.admin) subirAval(); }
+  NUVEM.dono=false;
+  try{
+    let dono=false, negado=false;
+    try{ const d=await NUVEM.db.doc('config/admin').get(); if(!d.exists) NUVEM.semAdmin=true; else dono = d.data().uid===NUVEM.user.uid; }
+    catch(e){ if(e && e.code==='permission-denied') negado=true; else throw e; }   // negado = já existe um dono, e não é esta conta
+    let extra=false;
+    if(!dono && !NUVEM.semAdmin){
+      // coordenador extra (e-mail incluído pelo dono): só ele consegue ler a fila de aprovações
+      try{ await NUVEM.db.collection('pendentes').limit(1).get(); extra=true; }
+      catch(e){ if(!(e && e.code==='permission-denied')) throw e; }
+    }
+    NUVEM.dono=dono; NUVEM.admin=dono||extra; NUVEM.adminConhecido=true;
+    ls.set('coordUid', NUVEM.admin?NUVEM.user.uid:''); if(NUVEM.admin) subirAval();
+  }
   catch(e){ NUVEM.admin=eraAdmin; }
+}
+/* Dono: incluir ou tirar outros coordenadores (por e-mail da conta Google). */
+async function renderCoords(forcar){
+  const box=$('#admCoords'); if(!box) return;
+  box.hidden=!NUVEM.dono; if(!NUVEM.dono){ box.dataset.uid=''; return; }
+  if(!forcar && box.dataset.uid===NUVEM.user.uid) return;   // já mostrado: não recarrega a cada atualização da fila (apagaria o que está sendo digitado)
+  box.dataset.uid=NUVEM.user.uid;
+  let lista=[];
+  try{ const d=await NUVEM.db.doc('config/coordenadores').get(); lista=d.exists?(d.data().emails||[]):[]; }catch(e){ box.innerHTML='<p class="hint">Não foi possível carregar os outros coordenadores. '+esc(erroNuvem(e))+'</p>'; return; }
+  NUVEM.coords=lista;
+  box.innerHTML='<p style="margin:12px 0 6px"><b>Outros coordenadores</b></p>'
+    +'<p class="hint" style="margin:0 0 8px">Quem estiver aqui, ao entrar com a conta Google, aprova músicas, publica repertórios, avalia e transmite ao vivo, como você. Só você vê e muda esta lista.</p>'
+    +(lista.length?'<div class="saved">'+lista.map(e=>'<div class="s"><div style="flex:1;min-width:0;word-break:break-all">'+esc(e)+'</div><button class="btn small" data-tirar="'+esc(e)+'">Tirar</button></div>').join('')+'</div>':'<p class="hint" style="margin:0">Nenhum ainda.</p>')
+    +'<div class="row" style="margin-top:8px"><input type="email" id="coordNovo" placeholder="e-mail da conta Google" autocomplete="off" style="flex:1;min-width:0"><button class="btn pri" id="coordAdd">Incluir</button></div>';
+  $('#coordAdd').onclick=async()=>{
+    const e=$('#coordNovo').value.trim().toLowerCase();
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){ toast('Digite um e-mail válido.'); return; }
+    if(e===(NUVEM.user.email||'').toLowerCase()){ toast('Esta já é a sua conta.'); return; }
+    if(NUVEM.coords.includes(e)){ toast('Este e-mail já está na lista.'); return; }
+    if(NUVEM.coords.length>=10){ toast('No máximo 10 coordenadores extras.'); return; }
+    await salvarCoords([...NUVEM.coords, e], 'Incluído: '+e);
+  };
+  box.querySelectorAll('[data-tirar]').forEach(b=>b.onclick=()=>{
+    if(b.dataset.ok!=='1'){ b.dataset.ok='1'; b.textContent='Confirmar'; setTimeout(()=>{ b.dataset.ok=''; b.textContent='Tirar'; },4000); return; }
+    salvarCoords(NUVEM.coords.filter(x=>x!==b.dataset.tirar), 'Retirado: '+b.dataset.tirar);
+  });
+}
+async function salvarCoords(lista, msg){
+  try{ await NUVEM.db.doc('config/coordenadores').set({emails:lista, atualizadoEm:firebase.firestore.FieldValue.serverTimestamp()}); toast(msg); }
+  catch(e){ toast(e&&e.code==='permission-denied' ? 'O banco ainda não aceita outros coordenadores: publique a regra nova no Firebase.' : erroNuvem(e)); }
+  renderCoords(true);
 }
 function renderAdminNuvem(){
   const u=NUVEM.user;
   $('#admForm').hidden=true; $('#admLogado').hidden=true; $('#admGoogle').hidden=false;
   $('#gEntrar').hidden=!!u; $('#gSair').hidden=!u; $('#gTornar').hidden=!(u && NUVEM.semAdmin);
   $('#admTexto').innerHTML = !u ? 'O coordenador entra com a conta Google para aprovar as músicas enviadas pelo ministério. Os outros membros não precisam entrar.'
-    : NUVEM.admin ? 'Você está como coordenador (<b>'+esc(u.email||'')+'</b>). As aprovações aparecem abaixo.'
+    : NUVEM.admin ? 'Você está como coordenador (<b>'+esc(u.email||'')+'</b>)'+(NUVEM.dono?'':', incluído pelo coordenador principal')+'. As aprovações aparecem abaixo.'
     : NUVEM.semAdmin ? 'Ainda não há coordenador. Toque em <b>Tornar-me coordenador</b> para que esta conta ('+esc(u.email||'')+') seja a única que aprova.'
     : 'Esta conta ('+esc(u.email||'')+') não é a do coordenador.';
   $('#cGerar').hidden=!NUVEM.admin; $('#cFila').hidden=!NUVEM.admin;
   const hg=$('#cGerar .hint'); if(hg) hg.innerHTML='Cria um arquivo <code>portal-cifras.html</code> para quem quer usar sem o site. <b>Não muda o site.</b> No site, as músicas mudam quando você aprova, e os repertórios quando você toca em "Salvar e publicar para todos".';
   const n=NUVEM.admin?NUVEM.fila.length:0;
   badgeAdm(NUVEM.admin ? (n||'★') : '', 'Aprovações pendentes');
-  renderFila();
+  renderFila(); renderCoords();
 }
 $('#gEntrar').onclick=async()=>{
   const prov=new firebase.auth.GoogleAuthProvider();

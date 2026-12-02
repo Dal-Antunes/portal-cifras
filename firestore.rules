@@ -3,23 +3,42 @@ rules_version = '2';
 // - Todos leem as músicas oficiais.
 // - Qualquer pessoa pode enviar uma música para aprovação (só entra na fila).
 // - Todos leem os repertórios publicados; só o coordenador publica ou apaga.
-// - Só o coordenador (a conta Google gravada em config/admin) aprova, recusa, edita ou exclui.
+// - Só o coordenador (a conta Google gravada em config/admin, ou um e-mail que ele incluiu em config/coordenadores) aprova, recusa, edita ou exclui.
 // - A primeira conta que tocar em "Tornar-me coordenador" vira o coordenador; depois disso ninguém mais consegue.
 // - Avaliações: todos leem o histórico; só o coordenador avalia.
 // - Modo Ao Vivo: todos leem a sala; só o coordenador muda a música. Quem entra pelo link só marca "estou aqui" (um horário).
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAdmin() {
+    // Dono: a conta gravada em config/admin (a primeira que tocou em "Tornar-me coordenador").
+    function isDono() {
       return request.auth != null
         && exists(/databases/$(database)/documents/config/admin)
         && get(/databases/$(database)/documents/config/admin).data.uid == request.auth.uid;
+    }
+    // Coordenadores extras: e-mails (Google, verificados) que o dono colocou em config/coordenadores.
+    function isCoordExtra() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/config/coordenadores)
+        && request.auth.token.email.lower() in get(/databases/$(database)/documents/config/coordenadores).data.emails;
+    }
+    function isAdmin() {
+      return isDono() || isCoordExtra();
     }
     match /config/admin {
       allow read: if request.auth != null && (resource == null || resource.data.uid == request.auth.uid);
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly(['uid', 'email', 'criadoEm']);
-      allow update, delete: if isAdmin();
+      allow update, delete: if isDono();
+    }
+    // Lista de coordenadores extras: só o dono vê e muda.
+    match /config/coordenadores {
+      allow read, delete: if isDono();
+      allow create, update: if isDono()
+        && request.resource.data.keys().hasOnly(['emails', 'atualizadoEm'])
+        && request.resource.data.emails is list
+        && request.resource.data.emails.size() <= 10;
     }
     match /musicas/{id} {
       allow read: if true;
