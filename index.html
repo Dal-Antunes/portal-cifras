@@ -1264,6 +1264,13 @@ function desenharTela(){
 function encaixar(){
   if($('#tela').hidden) return;
   const box=$('#tlBody'), c=$('#tlCifra');
+  // Guarda onde a pessoa estava lendo: recalcular o tamanho (giro da tela, barra do navegador, atualização em segundo plano)
+  // não pode jogar a cifra de volta ao topo. Só volta ao topo quando muda a música.
+  const it_=tela.lista[tela.k]; const chave=it_ ? (it_.id||'')+'|'+tela.k : '';
+  const mesma = chave && chave===encaixar.chave; encaixar.chave=chave;
+  const rolY = mesma ? box.scrollTop/Math.max(1, box.scrollHeight-box.clientHeight) : 0;
+  const rolX = mesma ? box.scrollLeft/Math.max(1, box.scrollWidth-box.clientWidth) : 0;
+  const tinhaRolagem = mesma && (box.scrollTop>0 || box.scrollLeft>0);
   box.classList.remove('rola'); c.style.columnCount=''; c.style.columnFill=''; c.style.height=''; 
   const W=box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) - parseFloat(getComputedStyle(box).paddingRight);
   const H=box.clientHeight - parseFloat(getComputedStyle(box).paddingTop) - parseFloat(getComputedStyle(box).paddingBottom);
@@ -1291,6 +1298,8 @@ function encaixar(){
   }
   $('#tlFm').disabled = z<=0.6; $('#tlFp').disabled = z>=2.5;
   c.style.columnCount=melhor.cols; c.style.fontSize=Math.floor(melhor.fs*10)/10+'px';
+  if(tinhaRolagem){ box.scrollTop = rolY*(box.scrollHeight-box.clientHeight); box.scrollLeft = rolX*(box.scrollWidth-box.clientWidth); }
+  else if(!mesma){ box.scrollTop=0; box.scrollLeft=0; }
 }
 window.addEventListener('resize', ()=>{ clearTimeout(tela.t); tela.t=setTimeout(encaixar,120); });
 document.addEventListener('fullscreenchange', ()=>setTimeout(encaixar,80));
@@ -2026,18 +2035,22 @@ function renderDados(){
 $('#iGrupo').addEventListener('change', renderDados);
 
 /* ---------- Aprovação pelo site (Firebase) ---------- */
-const VERSAO_APP = 22;
+const VERSAO_APP = 23;
 const NUVEM = {ok:false, db:null, auth:null, user:null, admin:false, semAdmin:false, fila:[]};
 function assinaturaM(m){ const c=JSON.stringify([m.titulo,m.artista,m.tom,m.cifra,m.obs,locs(m)]); let h=0; for(let i=0;i<c.length;i++) h=(Math.imul(h,31)+c.charCodeAt(i))|0; return h; }
 function paraNuvem(m){ const c=JSON.parse(JSON.stringify(limpa(m))); delete c._excluida; delete c.atualizado; delete c.oficializadoEm; return c; }
 function erroNuvem(e){ const c=(e&&e.code)||''; if(c.includes('permission')) return 'Sem permissão. Entre como coordenador e tente de novo.'; if(c.includes('unavailable')||navigator.onLine===false) return 'Sem internet agora. Tente de novo quando estiver online.'; return 'Não deu certo ('+(c||'erro')+'). Tente de novo.'; }
 function carregarScript(src){ return new Promise((ok,erro)=>{ const sc=document.createElement('script'); sc.src=src; sc.onload=ok; sc.onerror=erro; document.head.appendChild(sc); }); }
 function redesenhar(){
+  // atualizações que chegam em segundo plano (banco, login, avaliações) não podem mudar o ponto em que a pessoa está lendo
+  const y=window.scrollY, sh=$('#v-musica .sheet'), sx=sh?sh.scrollLeft:0;
   if(!$('#v-inicio').hidden) renderBiblioteca();
   if(!$('#v-repertorio').hidden) renderRep();
   if(!$('#v-musica').hidden && st.atual && porId(st.atual)){ abrirMusica(st.atual); }
   if(!$('#v-dados').hidden) renderDados();
   renderAdmin(); atualizarVivoUI();
+  if(window.scrollY!==y) window.scrollTo(0,y);
+  if(sh && sh.scrollLeft!==sx) sh.scrollLeft=sx;
 }
 async function iniciarNuvem(){
   if(!/^https?:$/.test(location.protocol) || EMBUTIDO) return;
