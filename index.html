@@ -179,7 +179,24 @@ textarea{font-family:var(--f-mono);font-size:.88rem;line-height:1.45;resize:vert
 .sheet{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px;overflow-x:auto}
 .cifra{font-family:var(--f-mono);font-size:var(--fs,15px);line-height:1.38;white-space:pre;margin:0}
 .cifra .l{display:block;min-height:1.38em}
-.cifra .c{color:var(--chord);font-weight:700}
+.cifra .c{color:var(--chord);font-weight:700;cursor:pointer;border-radius:3px}
+.cifra .c:hover{background:var(--accent-soft)}
+.acbox{max-width:420px;align-items:stretch}
+.achead{display:flex;align-items:center;gap:10px}.achead h3{margin:0;font-size:1.6rem}
+.acabas{display:flex;gap:4px;background:var(--sunk);border-radius:9px;padding:3px}
+.acabas button{flex:1;border:0;background:none;border-radius:7px;padding:7px 10px;font:inherit;font-weight:600;color:var(--muted);cursor:pointer}
+.acabas button.on{background:var(--surface);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.acdiag{display:flex;justify-content:center;padding:8px 0;overflow-x:auto}
+.acpos{display:flex;align-items:center;justify-content:center;gap:12px;font-size:.9rem;color:var(--muted)}
+.acnotas{margin:0;text-align:center;font-size:.95rem}
+.acgrade{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;overflow:auto;max-height:60vh}
+.acitem{display:flex;flex-direction:column;align-items:center;gap:2px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 4px;cursor:pointer;font:inherit;color:var(--fg)}
+.acitem b{color:var(--chord)}
+.acsvg .g1{stroke:var(--muted);stroke-width:1.2}.acsvg .g3{stroke:var(--fg);stroke-width:4}
+.acsvg .acdot{fill:var(--chord)}.acsvg .open{fill:none;stroke:var(--fg);stroke-width:1.5}
+.acsvg .tx,.acsvg .tn{fill:var(--fg);font:600 12px var(--f-body)}
+.acsvg .kw{fill:#fff;stroke:#555;stroke-width:1}.acsvg .kb{fill:#222;stroke:#222}
+.acsvg .kw.on{fill:var(--chord)}.acsvg .kb.on{fill:var(--chord);stroke:#222}
 .cifra .sec{color:var(--sec);font-weight:700;font-family:var(--f-body)}
 .cifra.semcifra .cl{display:none}
 .notes{margin-top:12px;font-size:.88rem;color:var(--muted);white-space:pre-wrap}
@@ -469,6 +486,7 @@ textarea{font-family:var(--f-mono);font-size:.88rem;line-height:1.45;resize:vert
           <button class="btn icon" id="fMais" aria-label="Aumentar letra">A+</button>
         </span>
         <button class="btn sec2" id="semCifra" aria-pressed="false">Só a letra</button>
+        <button class="btn sec2" id="acordesMus">Acordes da música</button>
         <button class="btn pri" id="telaCheia">⛶ Tela cheia</button>
         <span class="sep"></span>
         <button class="btn pri" id="addRep">+ Repertório</button>
@@ -621,6 +639,7 @@ textarea{font-family:var(--f-mono);font-size:.88rem;line-height:1.45;resize:vert
     <span class="tom"><button class="btn icon" id="tlFm" aria-label="Diminuir letra">A−</button><button class="btn icon" id="tlFp" aria-label="Aumentar letra">A+</button></span>
     <button class="btn" id="tlAnt" aria-label="Música anterior">←</button><button class="btn pri" id="tlProx" aria-label="Próxima música">→</button>
     <button class="btn" id="tlVivo" hidden aria-label="Transmitir ao vivo">📡 Ao vivo</button>
+    <button class="btn" id="tlAcordes" title="Ver os diagramas de todos os acordes desta música">Acordes</button>
     <button class="btn" id="tlAval" hidden title="Avaliar como foi esta música">Avaliar</button>
     <button class="btn" id="tlSair">Sair</button>
   </div>
@@ -1314,6 +1333,281 @@ $('#tlFp').onclick=()=>zoomTela(1.15);
 $('#tlFm').onclick=()=>zoomTela(1/1.15);
 $('#tlProx').onclick=()=>{ if(tela.k<tela.lista.length-1){ tela.k++; desenharTela(); } };
 $('#tlAnt').onclick=()=>{ if(tela.k>0){ tela.k--; desenharTela(); } };
+/* ---------- Diagramas de acordes (violão e teclado) ----------
+   Tudo é calculado aqui mesmo, sem internet: as formas do violão são procuradas no braço
+   (afinação padrão), e o teclado mostra as notas do acorde. Toque em um acorde da cifra para ver. */
+const AC = (function(){
+  const PC={C:0,D:2,E:4,F:5,G:7,A:9,B:11}, LET='CDEFGAB';
+  const PT={C:'Dó',D:'Ré',E:'Mi',F:'Fá',G:'Sol',A:'Lá',B:'Si'};
+  const CORDAS=[40,45,50,55,59,64];   // E A D G B E
+  function pcDe(n){ let p=PC[n[0]]; for(const c of n.slice(1)){ if(c==='#') p++; else if(c==='b') p--; } return (p+12)%12; }
+  // intervalos: {i: semitons a partir da raiz, d: grau (1..13)}
+  function intervalos(suf){
+    let s=suf.replace(/[()]/g,'').replace(/º|°/g,'dim').replace(/ø/g,'m7b5').replace(/7M|M7|maj7|Maj7|7\+/g,'Δ').replace(/min/g,'m');
+    const T=new Map([[0,1]]); let terca=4, quinta=7;
+    const tem=r=>{ const m=s.match(r); if(m){ s=s.replace(r,' '); return true; } return false; };
+    let menor=false, dimi=false, aum=false, sus=0, setima=0;
+    if(/^m(?!aj)/.test(s)){ menor=true; s=s.slice(1); }
+    if(tem(/dim7|dim/)){ dimi=true; }
+    if(tem(/aug|\+(?![0-9])/)) aum=true;
+    if(tem(/sus2/)) sus=2; else if(tem(/sus4|sus/)) sus=4;
+    if(tem(/m7b5|m7-5/)){ menor=true; quinta=6; setima=10; }
+    if(tem(/Δ/)) setima=11;
+    const add=[];
+    s.replace(/(add)?([b#-]?)(13|11|9|7|6|5|4|2)/g,(a,ad,acc,n)=>{ add.push({ad:!!ad,acc,n:+n}); return ''; });
+    for(const a of add){
+      const ac = a.acc==='#'?1 : (a.acc==='b'||a.acc==='-')?-1 : 0;
+      if(a.n===7 && !ac){ if(!setima) setima=10; }
+      else if(a.n===5){ if(ac) quinta=7+ac; else if(add.length===1 && !menor && !sus) { terca=null; } }
+      else if(a.n===6) T.set(9+ac,6);
+      else if(a.n===4 && !a.ad && !ac){ sus=4; }
+      else if(a.n===4) T.set(5,4);
+      else if(a.n===2) T.set(2,2);
+      else if(a.n===9){ T.set((14+ac)%12,9); }
+      else if(a.n===11){ T.set((17+ac)%12,11); }
+      else if(a.n===13){ T.set((21+ac)%12,13); if(!setima && !a.ad) setima=10; }
+    }
+    if(dimi){ menor=true; quinta=6; if(/º|°|dim7/.test(suf)) setima=setima||9; }
+    if(aum) quinta=8;
+    if(sus) T.set(sus===2?2:5, sus);
+    else if(terca!==null) T.set(menor?3:4,3);
+    T.set(quinta,5);
+    if(setima) T.set(setima,7);
+    return [...T].map(([i,d])=>({i,d}));
+  }
+  function analisar(nome){
+    const m=nome.replace(/^\(|\)$/g,'').match(/^([A-G](?:#|b)?)(.*?)(?:\/([A-G](?:#|b)?))?$/);
+    if(!m) return null;
+    const raiz=m[1], suf=m[2]||'', baixo=m[3]||'';
+    const tons=intervalos(suf), r=pcDe(raiz);
+    return {nome, raiz, baixo, r, b: baixo?pcDe(baixo):r, tons, pcs:[...new Set(tons.map(t=>(r+t.i)%12))]};
+  }
+  function nomeNota(raiz, t){
+    const li=LET.indexOf(raiz[0]); const L=LET[(li+t.d-1)%7];
+    const alvo=(pcDe(raiz)+t.i)%12; let dif=((alvo-PC[L])%12+12)%12; if(dif>6) dif-=12;
+    if(Math.abs(dif)>1) return nomeSimples(alvo, raiz.includes('b'));
+    return PT[L]+(dif===1?'♯':dif===-1?'♭':'');
+  }
+  function nomeSimples(pc, bem){ const S=['Dó','Dó♯','Ré','Ré♯','Mi','Fá','Fá♯','Sol','Sol♯','Lá','Lá♯','Si'], B=['Dó','Ré♭','Ré','Mi♭','Mi','Fá','Sol♭','Sol','Lá♭','Lá','Si♭','Si']; return (bem?B:S)[pc]; }
+  function notasTexto(a){
+    const ord=[...a.tons].sort((x,y)=>x.d-y.d);
+    const n=ord.map(t=>nomeNota(a.raiz,t));
+    if(a.baixo && a.b!==a.r){ const bn=PT[a.baixo[0]]+(a.baixo[1]==='#'?'♯':a.baixo[1]==='b'?'♭':''); return n.join(' · ')+' (baixo '+bn+')'; }
+    return n.join(' · ');
+  }
+  /* ----- violão: procura formas tocáveis ----- */
+  function formasGeradas(a){
+    const todos=a.pcs.slice(); if(!todos.includes(a.b)) todos.push(a.b);
+    const quintaJusta=(a.r+7)%12;
+    const essenciais=a.tons.filter(t=>!(t.i===7&&t.d===5)).map(t=>(a.r+t.i)%12);
+    const cand=[];
+    for(let b=1;b<=12;b++){
+      const ops=CORDAS.map(base=>{ const o=[-1]; if(b<=5 && todos.includes(base%12)) o.push(0);
+        for(let f=b;f<b+4;f++) if(todos.includes((base+f)%12)) o.push(f); return o; });
+      const atual=[];
+      (function rec(k){
+        if(k===6){ avaliar(atual.slice()); return; }
+        for(const f of ops[k]){ atual[k]=f; rec(k+1); }
+      })(0);
+      function avaliar(fr){
+        const soa=fr.map((f,i)=>f<0?null:(CORDAS[i]+f)); const idx=soa.map((v,i)=>v==null?-1:i).filter(i=>i>=0);
+        if(idx.length<4) return;
+        if((soa[idx[0]])%12!==a.b) return;
+        const pcsSoando=new Set(idx.map(i=>soa[i]%12));
+        if(!essenciais.every(p=>pcsSoando.has(p))) return;
+        let internos=0; for(let i=idx[0];i<=idx[idx.length-1];i++) if(fr[i]<0) internos++;
+        if(internos>1) return;
+        const pres=fr.filter(f=>f>0); if(!pres.length){ /* só cordas soltas */ }
+        const minF=pres.length?Math.min(...pres):0, maxF=pres.length?Math.max(...pres):0;
+        if(maxF-minF>3) return;
+        if(pres.length && fr.some(f=>f===0) && minF>5) return;
+        let dedos=pres.length, pestana=null;
+        const noMin=fr.map((f,i)=>f===minF&&minF>0?i:-1).filter(i=>i>=0);
+        if(noMin.length>=2){
+          const i0=noMin[0]; let ok=true; for(let i=i0;i<6;i++){ if(fr[i]===0 || (fr[i]>0 && fr[i]<minF)) ok=false; }
+          if(ok){ dedos=1+pres.filter(f=>f>minF).length; pestana={f:minF, de:i0, ate:noMin[noMin.length-1]}; }
+        }
+        if(dedos>4) return;
+        const soltas=fr.filter(f=>f===0).length;
+        let sc = idx.length*3 + soltas*2.2 - minF*0.7 - internos*5 - dedos*0.6 - (maxF-minF)*0.8;
+        if(pcsSoando.has(quintaJusta) || !a.pcs.includes(quintaJusta)) sc+=1.5;
+        if(pcsSoando.size===todos.length) sc+=2;
+        if(idx[0]>2) sc-=2;          // baixo muito agudo
+        if(fr[5]<0) sc-=1.5;          // mi agudo abafado
+        cand.push({fr, minF, maxF, pestana, sc, pos: pres.length?minF:0});
+      }
+    }
+    if(!cand.length) return [];
+    const vistos=new Set(); const unicos=cand.filter(c=>{ const k=c.fr.join(','); if(vistos.has(k)) return false; vistos.add(k); return true; }).sort((x,y)=>y.sc-x.sc);
+    const esc_=[unicos[0]];
+    for(const c of unicos){ if(esc_.length>=4) break; if(esc_.every(e=>Math.abs(e.pos-c.pos)>=3)) esc_.push(c); }
+    return [esc_[0], ...esc_.slice(1).sort((x,y)=>x.pos-y.pos)];
+  }
+  /* formas padrão (as que se aprendem nas revistinhas), conferidas nota a nota antes de usar */
+  const X=null;
+  // [corda da raiz (6|5|4), deslocamento da raiz na forma, trastes relativos, só na forma aberta?]
+  const MOLDES={
+    '0,4,7':  [[6,0,[0,2,2,1,0,0]],[5,0,[X,0,2,2,2,0]],[4,0,[X,X,0,2,3,2],1],[5,3,[X,3,2,0,1,0],1],[6,3,[3,2,0,0,0,3],1]],
+    '0,3,7':  [[6,0,[0,2,2,0,0,0]],[5,0,[X,0,2,2,1,0]],[4,0,[X,X,0,2,3,1],1]],
+    '0,4,7,10':[[6,0,[0,2,0,1,0,0]],[5,0,[X,0,2,0,2,0]],[4,0,[X,X,0,2,1,2],1],[5,3,[X,3,2,3,1,0],1],[6,3,[3,2,0,0,0,1],1],[5,2,[X,2,1,2,0,2],1]],
+    '0,3,7,10':[[6,0,[0,2,0,0,0,0]],[5,0,[X,0,2,0,1,0]],[4,0,[X,X,0,2,1,1],1]],
+    '0,4,7,11':[[5,0,[X,0,2,1,2,0]],[6,0,[0,X,1,1,0,X]],[4,0,[X,X,0,2,2,2],1],[5,3,[X,3,2,0,0,0],1],[4,3,[X,X,3,2,1,0],1],[6,0,[0,2,1,1,0,0],1]],
+    '0,5,7':  [[6,0,[0,2,2,2,0,0]],[5,0,[X,0,2,2,3,0]],[4,0,[X,X,0,2,3,3],1]],
+    '0,2,7':  [[5,0,[X,0,2,2,0,0]],[4,0,[X,X,0,2,3,0],1]],
+    '0,5,7,10':[[6,0,[0,2,0,2,0,0]],[5,0,[X,0,2,0,3,0]],[4,0,[X,X,0,2,1,3],1]],
+    '0,3,6,10':[[5,0,[X,0,1,0,1,X]],[6,0,[0,X,0,0,-1,X]]],
+    '0,3,6,9': [[5,0,[X,0,1,-1,1,X]],[6,0,[0,X,-1,0,-1,X]]],
+    '0,4,8':  [[6,0,[0,X,2,1,1,0]],[5,0,[X,0,3,2,2,1]]],
+    '0,4,7,9': [[5,0,[X,0,2,2,2,2]],[5,3,[X,3,2,2,1,0],1],[6,0,[0,2,2,1,2,0],1]],
+    '0,3,7,9': [[5,0,[X,0,2,2,1,2]],[6,0,[0,2,2,0,2,0]]],
+    '0,2,4,7,10':[[5,0,[X,0,-1,0,0,0]],[6,0,[0,2,0,1,0,2]]],
+    '0,2,4,7':[[5,3,[X,3,2,0,3,0],1],[6,0,[0,2,4,1,0,0]],[6,3,[3,X,0,2,0,3],1]],
+    '0,7':    [[6,0,[0,2,2,X,X,X]],[5,0,[X,0,2,2,X,X]]]
+  };
+  function conferir(fr, a, todos, essenciais){
+    const idx=fr.map((f,i)=>f==null?-1:i).filter(i=>i>=0); if(idx.length<3) return null;
+    if(fr.some(f=>f!=null && (f<0 || f>15))) return null;
+    const soa=idx.map(i=>(CORDAS[i]+fr[i])%12);
+    if(soa[0]!==a.b) return null;
+    if(soa.some(p=>!todos.includes(p))) return null;
+    const set=new Set(soa); if(!essenciais.every(p=>set.has(p))) return null;
+    const pres=idx.map(i=>fr[i]).filter(f=>f>0), minF=pres.length?Math.min(...pres):0, maxF=pres.length?Math.max(...pres):0;
+    if(maxF-minF>3) return null;
+    let pestana=null, dedos=pres.length;
+    const noMin=fr.map((f,i)=>f===minF&&minF>0?i:-1).filter(i=>i>=0);
+    if(noMin.length>=2){ const i0=noMin[0]; let ok=true; for(let i=i0;i<6;i++){ if(fr[i]===0 || (fr[i]!=null && fr[i]<minF)) ok=false; }
+      if(ok){ pestana={f:minF, de:i0, ate:noMin[noMin.length-1]}; dedos=1+pres.filter(f=>f>minF).length; } }
+    if(dedos>4) return null;
+    return {fr:fr.map(f=>f==null?-1:f), minF, maxF, pestana, pos:pres.length?minF:0, sc:0};
+  }
+  function formasPadrao(a){
+    const todos=a.pcs.slice(); if(!todos.includes(a.b)) todos.push(a.b);
+    const ess=a.tons.filter(t=>!(t.i===7&&t.d===5)).map(t=>(a.r+t.i)%12);
+    const chave=[...new Set(a.tons.map(t=>t.i%12))].sort((x,y)=>x-y).join(',');
+    const ms=MOLDES[chave]; if(!ms) return [];
+    const out=[];
+    const base={6:4,5:9,4:2};
+    for(const [corda, desl, rel, soAberta] of ms){
+      let rf=((a.r-base[corda])%12+12)%12;        // traste da raiz nessa corda
+      for(const raizF of [rf, rf+12]){
+        const b=raizF-desl; if(b<0 || (soAberta && b!==0)) continue;
+        if(raizF>12) continue;
+        let fr=rel.map(v=>v==null?null:v+b);
+        if(a.b===a.r){ const c=conferir(fr,{...a},todos,ess); if(c){ c.sc=100-c.minF*2+(soAberta?3:0); out.push(c); } }
+        else {
+          // baixo diferente: põe a nota do baixo na corda mais grave possível
+          for(const cb of [0,1,2]){
+            const f0=((a.b-CORDAS[cb]%12)%12+12)%12;
+            for(const fb of [f0, f0+12]){
+              const g=fr.slice(); for(let i=0;i<cb;i++) g[i]=null; g[cb]=fb;
+              const c=conferir(g,a,todos,ess); if(c){ c.sc=95-c.minF*2-cb*2+(soAberta?3:0); out.push(c); }
+              // variação: abafa a corda logo acima do baixo
+              if(cb<5 && g[cb+1]!=null){ const h=g.slice(); h[cb+1]=null; const d=conferir(h,a,todos,ess); if(d){ d.sc=93-d.minF*2-cb*2+(soAberta?3:0); out.push(d); } }
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+  function formas(a){
+    const pad=formasPadrao(a), ger=formasGeradas(a);
+    const vistos=new Set(), lista=[];
+    for(const c of [...pad.sort((x,y)=>y.sc-x.sc), ...ger]){ const k=c.fr.join(','); if(vistos.has(k)) continue; vistos.add(k); lista.push(c); }
+    if(!pad.length) return ger;
+    // primeiro as formas padrão; completa com outras posições bem distantes
+    const esc_=[];
+    for(const c of lista){ if(esc_.length>=4) break; if(esc_.every(e=>Math.abs(e.pos-c.pos)>=2 || (c.sc>=90 && e.sc>=90 && e.pos!==c.pos))) esc_.push(c); }
+    return [esc_[0], ...esc_.slice(1).sort((x,y)=>x.pos-y.pos)];
+  }
+  const cacheF=new Map();
+  function formasDe(a){ if(!cacheF.has(a.nome)) cacheF.set(a.nome, formas(a)); return cacheF.get(a.nome); }
+  function svgViolao(f, peq){
+    const W=peq?96:150, H=peq?112:176, x0=peq?16:26, y0=peq?20:34, dx=(W-x0-(peq?10:16))/5, dy=(H-y0-(peq?6:10))/5;
+    const ini = f.maxF<=4 ? 1 : f.minF;
+    let s='<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" class="acsvg" aria-hidden="true">';
+    for(let i=0;i<6;i++) s+='<line x1="'+(x0+i*dx)+'" y1="'+y0+'" x2="'+(x0+i*dx)+'" y2="'+(y0+5*dy)+'" class="g1"/>';
+    for(let j=0;j<=5;j++) s+='<line x1="'+x0+'" y1="'+(y0+j*dy)+'" x2="'+(x0+5*dx)+'" y2="'+(y0+j*dy)+'" class="'+(j===0&&ini===1?'g3':'g1')+'"/>';
+    if(ini>1) s+='<text x="'+(x0-5)+'" y="'+(y0+dy*0.65)+'" class="tn" text-anchor="end">'+ini+'</text>';
+    const r=peq?4.6:7.2;
+    if(f.pestana){ const p=f.pestana, y=y0+(p.f-ini+0.5)*dy; s+='<rect x="'+(x0+p.de*dx-r)+'" y="'+(y-r)+'" width="'+((p.ate-p.de)*dx+2*r)+'" height="'+(2*r)+'" rx="'+r+'" class="acdot"/>'; }
+    f.fr.forEach((fr,i)=>{ const x=x0+i*dx;
+      if(fr<0) s+='<text x="'+x+'" y="'+(y0-(peq?6:9))+'" class="tx" text-anchor="middle">×</text>';
+      else if(fr===0) s+='<circle cx="'+x+'" cy="'+(y0-(peq?9:13))+'" r="'+(peq?3:4.5)+'" class="open"/>';
+      else if(!(f.pestana && fr===f.pestana.f && i>=f.pestana.de && i<=f.pestana.ate)) s+='<circle cx="'+x+'" cy="'+(y0+(fr-ini+0.5)*dy)+'" r="'+r+'" class="acdot"/>';
+    });
+    return s+'</svg>';
+  }
+  function svgTeclado(a, peq){
+    const notas=[]; const base=a.r;
+    if(a.baixo && a.b!==a.r) notas.push(a.b);
+    const ac0 = (a.baixo && a.b!==a.r) ? 12 + a.r : a.r;
+    for(const t of [...a.tons].sort((x,y)=>x.i-y.i)){ let n=ac0+t.i; while(n>23) n-=12; notas.push(n); }
+    const set=new Set(notas);
+    const ww=peq?7:20, W=14*ww, H=peq?44:96, bh=H*0.6, bw=ww*0.62;
+    const brancas=[0,2,4,5,7,9,11], pretas=[1,3,6,8,10];
+    let s='<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" class="acsvg" aria-hidden="true">'; let k=0;
+    for(let o=0;o<2;o++) for(const p of brancas){ const n=o*12+p, x=k*ww; s+='<rect x="'+x+'" y="0" width="'+ww+'" height="'+H+'" class="kw'+(set.has(n)?' on':'')+'"/>'; k++; }
+    const posP={1:1,3:2,6:4,8:5,10:6};
+    for(let o=0;o<2;o++) for(const p of pretas){ const n=o*12+p, x=(o*7+posP[p])*ww-bw/2; s+='<rect x="'+x+'" y="0" width="'+bw+'" height="'+bh+'" class="kb'+(set.has(n)?' on':'')+'"/>'; }
+    return s+'</svg>';
+  }
+  return {analisar, formasDe, svgViolao, svgTeclado, notasTexto};
+})();
+function instrAtual(){ return st.prefs.instr==='teclado'?'teclado':'violao'; }
+function abrirAcorde(nome, voltarGrade){
+  const a=AC.analisar(nome); if(!a){ toast('Não reconheci o acorde '+nome+'.'); return; }
+  let pos=0;
+  const md=$('#modal');
+  const desenhar=()=>{
+    const ins=instrAtual(), fs=AC.formasDe(a);
+    let corpo='';
+    if(ins==='violao'){
+      if(!fs.length) corpo='<p class="hint">Não encontrei uma forma confortável para este acorde no violão.</p>';
+      else { pos=Math.min(pos,fs.length-1); corpo='<div class="acdiag">'+AC.svgViolao(fs[pos])+'</div>'
+        +(fs.length>1?'<div class="acpos"><button class="btn icon" id="acAnt" '+(pos===0?'disabled':'')+' aria-label="Posição anterior">‹</button><span>Posição '+(pos+1)+' de '+fs.length+'</span><button class="btn icon" id="acProx" '+(pos>=fs.length-1?'disabled':'')+' aria-label="Próxima posição">›</button></div>':''); }
+    } else corpo='<div class="acdiag">'+AC.svgTeclado(a)+'</div>';
+    md.innerHTML='<div class="box acbox" role="dialog" aria-modal="true" aria-label="Acorde '+esc(nome)+'">'
+      +'<div class="achead">'+(voltarGrade?'<button class="btn small" id="acVolta">← Todos</button>':'')+'<h3>'+esc(nome)+'</h3></div>'
+      +abasInstr()+corpo+'<p class="acnotas">'+esc(AC.notasTexto(a))+'</p>'
+      +'<div class="row"><button class="btn" id="acFechar">Fechar</button></div></div>';
+    ligarAbas(desenhar);
+    $('#acFechar').onclick=()=>fecharModal();
+    if($('#acVolta')) $('#acVolta').onclick=()=>abrirAcordesMusica(voltarGrade);
+    if($('#acAnt')) $('#acAnt').onclick=()=>{ pos--; desenhar(); };
+    if($('#acProx')) $('#acProx').onclick=()=>{ pos++; desenhar(); };
+  };
+  desenhar(); mostrarModal();
+}
+function abasInstr(){ const i=instrAtual(); return '<div class="acabas" role="tablist"><button role="tab" data-ins="violao" class="'+(i==='violao'?'on':'')+'" aria-selected="'+(i==='violao')+'">Violão</button><button role="tab" data-ins="teclado" class="'+(i==='teclado'?'on':'')+'" aria-selected="'+(i==='teclado')+'">Teclado</button></div>'; }
+function ligarAbas(depois){ $('#modal').querySelectorAll('.acabas [data-ins]').forEach(b=>b.onclick=()=>{ st.prefs.instr=b.dataset.ins; ls.set('prefs',st.prefs); depois(); }); }
+function acordesDaCifra(caixa){ const v=new Set(); caixa.querySelectorAll('.c').forEach(c=>{ const t=c.textContent.trim().replace(/^\(|\)$/g,''); if(t) v.add(t); }); return [...v]; }
+function abrirAcordesMusica(seletor){
+  const caixa=$(seletor); const lista=caixa?acordesDaCifra(caixa):[];
+  if(!lista.length){ toast('Esta música não tem acordes.'); return; }
+  const md=$('#modal');
+  const desenhar=()=>{
+    const ins=instrAtual();
+    md.innerHTML='<div class="box acbox" role="dialog" aria-modal="true" aria-label="Acordes da música"><div class="achead"><h3>Acordes da música</h3></div>'+abasInstr()
+      +'<div class="acgrade">'+lista.map(n=>{ const a=AC.analisar(n); let d='';
+        if(a){ if(ins==='violao'){ const f=AC.formasDe(a)[0]; d=f?AC.svgViolao(f,true):'<span class="hint">?</span>'; } else d=AC.svgTeclado(a,true); }
+        return '<button class="acitem" data-ac="'+esc(n)+'"><b>'+esc(n)+'</b>'+d+'</button>'; }).join('')+'</div>'
+      +'<p class="hint" style="margin:0">Toque em um acorde para ver outras posições e as notas.</p>'
+      +'<div class="row"><button class="btn" id="acFechar">Fechar</button></div></div>';
+    ligarAbas(desenhar);
+    $('#acFechar').onclick=()=>fecharModal();
+    md.querySelectorAll('[data-ac]').forEach(b=>b.onclick=()=>abrirAcorde(b.dataset.ac, seletor));
+  };
+  desenhar(); mostrarModal();
+}
+document.addEventListener('click', e=>{
+  const c=e.target.closest('.cifra .c'); if(!c) return;
+  if(c.closest('#modal')) return;
+  e.preventDefault(); abrirAcorde(c.textContent.trim().replace(/^\(|\)$/g,''));
+});
+$('#tlAcordes').onclick=()=>abrirAcordesMusica('#tlCifra');
+$('#acordesMus').onclick=()=>abrirAcordesMusica('#sCifra');
+
 /* ---------- Avaliação e histórico das músicas ----------
    Na Tela cheia em sequência, o coordenador avalia como foi cada música (bem / razoável / problema).
    Cada avaliação conta como uma vez tocada e já passa para a próxima. Todos veem o histórico, discreto, na página da música.
@@ -1398,7 +1692,7 @@ $('#sHist').onclick=()=>{
   md.querySelectorAll('[data-apagar]').forEach(x=>x.onclick=()=>{ guardarAval({musicaId:m.id, data:x.dataset.apagar, apagar:true}); fecharModal(); desenharHist(m); toast('Avaliação apagada.'); });
 };
 document.addEventListener('keydown', e=>{
-  if($('#tela').hidden) return;
+  if($('#tela').hidden || !$('#modal').hidden) return;
   if(['ArrowRight','PageDown','ArrowDown',' '].includes(e.key)){ e.preventDefault(); $('#tlProx').click(); }
   if(['ArrowLeft','PageUp','ArrowUp'].includes(e.key)){ e.preventDefault(); $('#tlAnt').click(); }
   if(e.key==='Escape') fecharTela();
@@ -2035,7 +2329,7 @@ function renderDados(){
 $('#iGrupo').addEventListener('change', renderDados);
 
 /* ---------- Aprovação pelo site (Firebase) ---------- */
-const VERSAO_APP = 24;
+const VERSAO_APP = 25;
 const NUVEM = {ok:false, db:null, auth:null, user:null, admin:false, semAdmin:false, fila:[]};
 function assinaturaM(m){ const c=JSON.stringify([m.titulo,m.artista,m.tom,m.cifra,m.obs,locs(m)]); let h=0; for(let i=0;i<c.length;i++) h=(Math.imul(h,31)+c.charCodeAt(i))|0; return h; }
 function paraNuvem(m){ const c=JSON.parse(JSON.stringify(limpa(m))); delete c._excluida; delete c.atualizado; delete c.oficializadoEm; return c; }
